@@ -2,19 +2,19 @@
 
 ## Overview
 
-YOLO runs Claude Code inside a rootless Podman container with
-`--dangerously-skip-permissions`, relying on container isolation rather than
-per-action approval to keep the host safe.
+YOLO runs a coding agent — Claude Code (default) or opencode — inside a
+rootless Podman container with the agent's permission prompts bypassed
+(`--dangerously-skip-permissions` for claude, `--auto` for opencode), relying
+on container isolation rather than per-action approval to keep the host safe.
 
 ## Components
 
-| Component            | Path             | Purpose                                            |
-|----------------------|------------------|----------------------------------------------------|
-| `bin/yolo`           | CLI wrapper      | Parses args, loads config, invokes `podman run`    |
-| `setup-yolo.sh`      | Setup script     | Builds the container image and installs `bin/yolo` |
-| `images/Dockerfile`  | Image definition | Development environment with Claude Code           |
-| `config.example`     | Template         | Documented config file template                    |
-| `tools/gpu-check.py` | GPU probe        | Verifies GPU passthrough without `nvidia-smi`      |
+| Component          | Path             | Purpose                                          |
+|--------------------|------------------|--------------------------------------------------|
+| `bin/yolo`         | CLI wrapper      | Parses args, loads config, invokes `podman run`   |
+| `setup-yolo.sh`    | Setup script     | Builds the container image and installs `bin/yolo` |
+| `images/Dockerfile` | Image definition | Development environment with Claude Code and opencode |
+| `config.example`   | Template         | Documented config file template                   |
 
 ---
 
@@ -23,11 +23,11 @@ per-action approval to keep the host safe.
 ### Usage
 
 ```
-yolo [OPTIONS] [-- CLAUDE_ARGS...]
+yolo [OPTIONS] [-- AGENT_ARGS...]
 ```
 
 Everything before `--` is routed to podman. Everything after `--` is routed to
-claude. If no `--` is present, all positional arguments go to claude.
+the agent. If no `--` is present, all positional arguments go to the agent.
 
 ### Flags
 
@@ -43,13 +43,29 @@ claude. If no `--` is present, all positional arguments go to claude.
 | `--nvidia`           | off      | Enable NVIDIA GPU passthrough via CDI                    |
 | `--no-config`        | off      | Ignore all configuration files                           |
 | `--install-config`   | —        | Create or display `.git/yolo/config` template, then exit |
+| Flag                 | Default  | Description                                                  |
+|----------------------|----------|--------------------------------------------------------------|
+| `-h`, `--help`       | —        | Show help and exit                                           |
+| `--agent=NAME`       | `claude` | Coding agent to run: `claude` or `opencode`                  |
+| `--agent NAME`       | `claude` | Same, space-separated form                                   |
+| `--anonymized-paths` | off      | Use anonymized container paths instead of host paths         |
+| `--entrypoint=CMD`   | agent    | Override container entrypoint                                |
+| `--entrypoint CMD`   | agent    | Same, space-separated form                                   |
+| `--worktree=MODE`    | `ask`    | Git worktree handling: `ask`, `bind`, `skip`, `error`        |
+| `--nvidia`           | off      | Enable NVIDIA GPU passthrough via CDI                        |
+| `--no-config`        | off      | Ignore all configuration files                               |
+| `--install-config`   | —        | Create or display `.git/yolo/config` template, then exit     |
+
+`--agent` is validated against `claude|opencode` (invalid values exit with an
+error). `--entrypoint` takes precedence over `--agent` for the container
+command; when no `--entrypoint` is given, the entrypoint is the resolved agent.
 
 ### Argument Routing
 
-1. Parse flags (`--help`, `--anonymized-paths`, etc.) consuming them from the argument list.
-2. If `--` is found, everything after it becomes `CLAUDE_ARGS`.
+1. Parse flags (`--help`, `--agent`, `--anonymized-paths`, etc.) consuming them from the argument list.
+2. If `--` is found, everything after it becomes `AGENT_ARGS`.
 3. Remaining arguments before `--` become `PODMAN_ARGS`.
-4. If no `--` was found, all positional args are reassigned to `CLAUDE_ARGS` and `PODMAN_ARGS` is emptied.
+4. If no `--` was found, all positional args are reassigned to `AGENT_ARGS` and `PODMAN_ARGS` is emptied.
 
 ---
 
@@ -78,6 +94,12 @@ auto-created from the built-in template and a message is printed to stderr.
 | `YOLO_PODMAN_VOLUMES` | `string[]` | Volume mount specifications     |
 | `YOLO_PODMAN_OPTIONS` | `string[]` | Additional `podman run` options |
 | `YOLO_CLAUDE_ARGS`    | `string[]` | Arguments passed to claude      |
+| Key                    | Type       | Description                                      |
+|------------------------|------------|--------------------------------------------------|
+| `YOLO_PODMAN_VOLUMES`  | `string[]` | Volume mount specifications                      |
+| `YOLO_PODMAN_OPTIONS`  | `string[]` | Additional `podman run` options                  |
+| `YOLO_CLAUDE_ARGS`     | `string[]` | Arguments passed to claude (claude agent only)   |
+| `YOLO_OPENCODE_ARGS`   | `string[]` | Arguments passed to opencode (opencode agent only) |
 
 User-wide and project arrays are concatenated (user-wide first).
 
@@ -100,6 +122,15 @@ design goal.
 also be set in the environment, config files override the environment, and
 `--tag` overrides both. Tags must match `^[A-Za-z0-9_][A-Za-z0-9._-]*$`; an
 invalid tag is a hard error.
+| Key                    | Type     | Default  | Description                    |
+|------------------------|----------|----------|--------------------------------|
+| `YOLO_AGENT`           | `string` | `claude` | Coding agent: `claude` or `opencode` |
+| `USE_ANONYMIZED_PATHS` | `0\|1`   | `0`      | Use anonymized container paths |
+| `USE_NVIDIA`           | `0\|1`   | `0`      | Enable NVIDIA GPU passthrough  |
+| `WORKTREE_MODE`        | `string` | `ask`    | Git worktree handling mode     |
+
+`YOLO_AGENT` is re-validated after config loading (configs are sourced;
+invalid values exit with an error).
 
 ### Loading Order
 
@@ -113,6 +144,9 @@ invalid tag is a hard error.
 8. Prepend `YOLO_PODMAN_OPTIONS` to `PODMAN_ARGS`.
 9. Prepend `YOLO_CLAUDE_ARGS` to `CLAUDE_ARGS`.
 10. Resolve the image tag: `--tag` if given, else `YOLO_IMAGE_TAG`, else `latest`.
+9. Resolve the agent (CLI `--agent` > `YOLO_AGENT` > `claude`), then prepend
+   the selected agent's args array (`YOLO_CLAUDE_ARGS` or `YOLO_OPENCODE_ARGS`)
+   to `AGENT_ARGS`.
 
 ---
 
@@ -137,11 +171,23 @@ Tilde (`~`) is expanded to `$HOME` in shorthand and `::` forms.
 | Git config    | `~/.gitconfig`       | `/tmp/.gitconfig`        | `ro,z` (shared)        |
 | Workspace     | `$(pwd)`             | `$(pwd)` or `/workspace` | `:z` (rw, shared)      |
 | Worktree repo | `$original_repo_dir` | `$original_repo_dir`     | `:z` (rw, conditional) |
+| Mount           | Agent    | Host Path                                    | Container Path                        | Options               |
+|-----------------|----------|----------------------------------------------|---------------------------------------|-----------------------|
+| Claude home     | claude¹  | `~/.claude`                                  | `~/.claude` or `/claude`              | `:z` (rw, shared)     |
+| opencode config | opencode | `${XDG_CONFIG_HOME:-~/.config}/opencode`     | same or `/opencode/config/opencode`   | `:z` (rw, shared)     |
+| opencode data   | opencode | `${XDG_DATA_HOME:-~/.local/share}/opencode`  | same or `/opencode/data/opencode`     | `:z` (rw, shared)     |
+| Git config      | all      | `~/.gitconfig`                               | `/tmp/.gitconfig`                     | `ro,z` (shared)       |
+| Workspace       | all      | `$(pwd)`                                     | `$(pwd)` or `/workspace`              | `:z` (rw, shared)     |
+| Worktree repo   | all      | `$original_repo_dir`                         | `$original_repo_dir`                  | `:z` (rw, conditional) |
+
+¹ Custom entrypoints (`--entrypoint=X`) also get the claude mounts for
+backward compatibility. Only the selected agent's state directories (and
+credentials) are mounted; the other agent's are not exposed.
 
 Default mounts use lowercase `:z` (shared SELinux label) to allow multiple
 concurrent yolo containers to access the same paths without EACCES errors.
 
-The `~/.claude` directory is auto-created if missing.
+The selected agent's state directories are auto-created if missing.
 
 ---
 
@@ -155,8 +201,17 @@ The `~/.claude` directory is auto-created if missing.
 | `WORKSPACE_DIR`   | `$(pwd)`                        |
 | `CLAUDE_MOUNT`    | `$HOME/.claude:$HOME/.claude:z` |
 | `WORKSPACE_MOUNT` | `$(pwd):$(pwd):z`               |
+The workspace is mounted at `$(pwd)` and the selected agent's state
+directories at their host paths:
 
-Sessions are compatible between container and native Claude Code.
+| Agent    | Mounts / Environment                                                              |
+|----------|-----------------------------------------------------------------------------------|
+| claude   | `~/.claude` 1-to-1; `CLAUDE_CONFIG_DIR=$HOME/.claude`                             |
+| opencode | XDG config + data dirs 1-to-1; `XDG_CONFIG_HOME` / `XDG_DATA_HOME` set to host values |
+
+Sessions are compatible between container and native agent runs (opencode
+keys sessions by project directory path, so preserved paths make container
+and native sessions interchangeable).
 
 ### Anonymized Paths (`--anonymized-paths`)
 
@@ -166,6 +221,12 @@ Sessions are compatible between container and native Claude Code.
 | `WORKSPACE_DIR`   | `/workspace`              |
 | `CLAUDE_MOUNT`    | `$HOME/.claude:/claude:z` |
 | `WORKSPACE_MOUNT` | `$(pwd):/workspace:z`     |
+The workspace is mounted at `/workspace`:
+
+| Agent    | Mounts / Environment                                                              |
+|----------|-----------------------------------------------------------------------------------|
+| claude   | `~/.claude` → `/claude`; `CLAUDE_CONFIG_DIR=/claude`                              |
+| opencode | config → `/opencode/config/opencode`, data → `/opencode/data/opencode`; `XDG_CONFIG_HOME=/opencode/config`, `XDG_DATA_HOME=/opencode/data` |
 
 All projects appear at `/workspace`, enabling cross-project session context.
 
@@ -205,8 +266,10 @@ name=$( echo "$PWD-$$" | sed -e "s,^$HOME/,,g" -e "s,[^a-zA-Z0-9_.-],_,g" -e "s,
 - Strips leading periods and underscores (not allowed by podman).
 - Appends PID for uniqueness.
 
-The generated name is used both as the podman container name (`--name`)
-and as the claude session name (`claude --name`).
+The generated name is always used as the podman container name (`--name`).
+For the claude agent it is additionally passed as the claude session name
+(`claude --name=...`); opencode and custom entrypoints receive no name
+argument (the opencode TUI has no session-name flag).
 
 ---
 
@@ -287,6 +350,24 @@ Flags: `--json` (full report), `--quiet` (exit code only), `--alloc-mib N`.
 |---------------------------|---------------------------------------------------------|
 | Default (`claude`)        | `claude --dangerously-skip-permissions [CLAUDE_ARGS]`   |
 | Custom (`--entrypoint=X`) | `X [CLAUDE_ARGS]` (no `--dangerously-skip-permissions`) |
+| Variable                                 | Agent      | Value              | Purpose                       |
+|------------------------------------------|------------|--------------------|-------------------------------|
+| `CLAUDE_CONFIG_DIR`                      | claude¹    | claude config path | Claude config location        |
+| `CLAUDE_CODE_OAUTH_TOKEN`                | claude¹    | passthrough        | Auth token (if set on host)   |
+| `CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS`   | claude¹    | passthrough        | Agent teams (if set on host)  |
+| `XDG_CONFIG_HOME`                        | opencode   | per path mode      | opencode config location      |
+| `XDG_DATA_HOME`                          | opencode   | per path mode      | opencode data/auth location   |
+| `GIT_CONFIG_GLOBAL`                      | all        | `/tmp/.gitconfig`  | Git identity                  |
+
+¹ Also set for custom entrypoints (backward compatibility).
+
+### Container Command
+
+| Entrypoint               | Command                                                    |
+|--------------------------|------------------------------------------------------------|
+| `claude` (default)       | `claude --dangerously-skip-permissions --name=<name> [AGENT_ARGS]` |
+| `opencode`               | `opencode --auto [AGENT_ARGS]`                             |
+| Custom (`--entrypoint=X`) | `X [AGENT_ARGS]` (no permission-bypass flag, no `--name`)  |
 
 ### Image
 
@@ -359,6 +440,35 @@ nano, ncdu, parallel, procps, shellcheck, sudo, tini, tree, unzip, vim, zsh
 | `APPTAINER_VERSION`     | `1.4.5`          | Apptainer version                                               |
 | `GIT_DELTA_VERSION`     | `0.18.2`         | git-delta version                                               |
 | `ZSH_IN_DOCKER_VERSION` | `1.2.0`          | zsh-in-docker version                                           |
+| Tool                 | Install Method                                                |
+|----------------------|---------------------------------------------------------------|
+| Claude Code          | `npm install -g @anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}` |
+| opencode             | `npm install -g opencode-ai@${OPENCODE_VERSION}` (same layer as Claude Code) |
+| git-delta            | deb package from GitHub release (v0.18.2)                     |
+| git-annex            | `uv tool install git-annex`                                   |
+| uv                   | curl installer from astral.sh                                 |
+| zsh + powerlevel10k  | zsh-in-docker v1.2.0 with git, fzf plugins                   |
+
+### Build Arguments
+
+| Arg                    | Default  | Description                                |
+|------------------------|----------|--------------------------------------------|
+| `TZ`                   | from host | Timezone                                   |
+| `CLAUDE_CODE_VERSION`  | `latest` | Claude Code npm version                    |
+| `OPENCODE_VERSION`     | `latest` | opencode npm version                       |
+| `EXTRA_PACKAGES`       | `""`     | Space-separated apt packages               |
+| `EXTRA_CUDA`           | `""`     | Set to `"1"` to enable CUDA toolkit        |
+| `EXTRA_PLAYWRIGHT`     | `""`     | Set to `"1"` to enable Playwright + Chromium |
+| `EXTRA_DATALAD`        | `""`     | Set to `"1"` to enable DataLad             |
+| `EXTRA_JJ`             | `""`     | Set to `"1"` to enable Jujutsu             |
+| `EXTRA_DENO`           | `""`     | Set to `"1"` to enable Deno                |
+| `EXTRA_ENTIRE`         | `""`     | Set to `"1"` to enable Entire CLI          |
+| `EXTRA_APPTAINER`      | `""`     | Set to `"1"` to enable Apptainer           |
+| `JJ_VERSION`           | `0.38.0` | Jujutsu version                            |
+| `DENO_VERSION`         | `""`     | Deno version (empty = latest)              |
+| `APPTAINER_VERSION`    | `1.4.5`  | Apptainer version                          |
+| `GIT_DELTA_VERSION`    | `0.18.2` | git-delta version                          |
+| `ZSH_IN_DOCKER_VERSION` | `1.2.0`  | zsh-in-docker version                      |
 
 ### Optional Extras
 
@@ -385,6 +495,15 @@ would risk shadowing those injected libraries with a mismatched userspace.
 | `VISUAL`            | `vim`                                                                         |
 | `NPM_CONFIG_PREFIX` | `/usr/local/share/npm-global`                                                 |
 | `PATH`              | Includes npm-global/bin, `~/.local/bin`, `~/.deno/bin` |
+| Variable             | Value                          |
+|----------------------|--------------------------------|
+| `DEVCONTAINER`       | `true`                         |
+| `SHELL`              | `/bin/zsh`                     |
+| `EDITOR`             | `vim`                          |
+| `VISUAL`             | `vim`                          |
+| `NPM_CONFIG_PREFIX`  | `/usr/local/share/npm-global`  |
+| `OPENCODE_DISABLE_AUTOUPDATE` | `true` (containers are ephemeral) |
+| `PATH`               | Includes npm-global/bin, `~/.local/bin`, `~/.deno/bin` |
 
 ---
 
@@ -456,11 +575,17 @@ After install, checks if `~/.local/bin` is in `$PATH` and warns if not.
 
 ### Mounted (accessible inside container)
 
-- `~/.claude` — credentials, session history (read-write)
+- Selected agent's state only (read-write):
+  - claude: `~/.claude` — credentials, session history
+  - opencode: `${XDG_CONFIG_HOME:-~/.config}/opencode` and
+    `${XDG_DATA_HOME:-~/.local/share}/opencode` — config, `auth.json`, sessions
 - `~/.gitconfig` — git identity (read-only)
 - `$(pwd)` — current project (read-write)
 - Additional volumes from `YOLO_PODMAN_VOLUMES` config
 - Original git repo (only if worktree mode permits)
+
+The non-selected agent's credentials are **not** mounted: a claude session
+cannot read opencode's `auth.json` and vice versa.
 
 ### Not Mounted (inaccessible)
 
@@ -481,7 +606,10 @@ After install, checks if `~/.local/bin` is in `$PATH` and warns if not.
 ### Deliberate Non-restrictions
 
 - Network access is unrestricted. The container can reach any host/port.
-- `--dangerously-skip-permissions` auto-approves all Claude actions within the container.
+- The agent's permission prompts are bypassed within the container:
+  `--dangerously-skip-permissions` auto-approves all Claude actions;
+  `--auto` auto-approves opencode actions not explicitly denied by its
+  permission config.
 
 ---
 
@@ -508,8 +636,11 @@ BATS (Bash Automated Testing System) with `bats-assert` and `bats-support`.
 - Volume expansion (shorthand, options, full form, partial form)
 - All CLI flags (`--help`, `--no-config`, `--anonymized-paths`, `--nvidia`, `--entrypoint`, `--worktree`, `--tag`)
 - Image tag resolution (default, `--tag`, `YOLO_IMAGE_TAG`, precedence, invalid tags)
+- All CLI flags (`--help`, `--no-config`, `--anonymized-paths`, `--nvidia`, `--entrypoint`, `--worktree`, `--agent`)
 - Argument routing (with and without `--` separator)
 - Configuration loading and merging (user + project arrays, scalar overrides)
+- Agent selection (`--agent`, `YOLO_AGENT`, CLI-over-config precedence, validation)
+- Per-agent mounts, environment, and args arrays (claude vs opencode)
 - `XDG_CONFIG_HOME` override
 - Environment variable passthrough
 - Container naming
@@ -537,5 +668,11 @@ BATS (Bash Automated Testing System) with `bats-assert` and `bats-support`.
 | Unit Tests  | ubuntu-latest, macos-latest | Runs BATS test suite                              |
 | Test Setup  | ubuntu-latest               | Builds image via `setup-yolo.sh`, verifies syntax |
 | Integration | ubuntu-latest               | Full build + `podman run --rm ... claude --help`  |
+| Job          | Runner                      | What It Does                                         |
+|--------------|-----------------------------|------------------------------------------------------|
+| ShellCheck   | ubuntu-latest               | Lints `setup-yolo.sh` and `bin/yolo`                 |
+| Unit Tests   | ubuntu-latest, macos-latest | Runs BATS test suite                                 |
+| Test Setup   | ubuntu-latest               | Builds image via `setup-yolo.sh`, verifies syntax    |
+| Integration  | ubuntu-latest               | Full build + `podman run --rm ... claude --help` and `... opencode --version` |
 
 Integration test depends on ShellCheck and Test Setup passing.

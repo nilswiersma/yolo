@@ -1,14 +1,17 @@
 #!/bin/bash
-# Claude Code YOLO mode - auto-approve all actions in containerized environment
+# YOLO mode - run a coding agent (Claude Code or opencode) with all actions
+# auto-approved in a containerized environment
 
 show_help() {
     cat << 'EOF'
-Usage: yolo [OPTIONS] [-- CLAUDE_ARGS...]
+Usage: yolo [OPTIONS] [-- AGENT_ARGS...]
 
-Run Claude Code in YOLO mode (auto-approve all actions) inside a container.
+Run a coding agent (Claude Code or opencode) in YOLO mode (auto-approve all
+actions) inside a container.
 
 OPTIONS:
     -h, --help           Show this help message
+    --agent=NAME         Coding agent to run: claude (default) or opencode
     --anonymized-paths   Use anonymized paths (/claude, /workspace) instead of
                          preserving host paths
     --entrypoint=CMD     Override the container entrypoint (default: claude)
@@ -25,6 +28,7 @@ OPTIONS:
 
 EXAMPLES:
     yolo                              # Basic usage
+    yolo --agent=opencode             # Run opencode instead of claude
     yolo --nvidia                     # With GPU support
     yolo -v /data:/data               # Extra mount
     yolo -- "help with this code"     # Pass args to claude
@@ -48,6 +52,8 @@ CONFIGURATION:
     - YOLO_PODMAN_OPTIONS: array of podman options
     - YOLO_CLAUDE_ARGS: array of arguments for claude
     - YOLO_IMAGE_TAG: image tag to run (default: latest)
+    - YOLO_OPENCODE_ARGS: array of arguments for opencode
+    - YOLO_AGENT: claude or opencode
     - USE_ANONYMIZED_PATHS: 0 or 1
     - USE_NVIDIA: 0 or 1
     - WORKTREE_MODE: ask, bind, skip, or error
@@ -87,14 +93,21 @@ YOLO_PODMAN_OPTIONS=(
 )
 
 # Claude arguments - array of arguments passed to claude
+# Only used when the selected agent is claude.
 YOLO_CLAUDE_ARGS=(
     # "--model=claude-3-opus-20240229"
 )
 
 # Container image tag to run (built by setup-yolo.sh --tag=...)
 # YOLO_IMAGE_TAG="latest"
+# opencode arguments - array of arguments passed to opencode
+# Only used when the selected agent is opencode.
+YOLO_OPENCODE_ARGS=(
+    # "--model=anthropic/claude-sonnet-5"
+)
 
 # Default flags (0 or 1)
+# YOLO_AGENT="claude"    # claude or opencode
 # USE_ANONYMIZED_PATHS=0
 # USE_NVIDIA=0
 # WORKTREE_MODE="ask"
@@ -192,14 +205,15 @@ validate_image_tag() {
 main() {
 set -e
 
-# Parse arguments: everything before -- goes to podman, everything after goes to claude
-# Also check for --anonymized-paths, --entrypoint, --tag, --worktree, --nvidia, --no-config,
+# Parse arguments: everything before -- goes to podman, everything after goes to the agent
+# Also check for --agent, --anonymized-paths, --tag, --entrypoint, --worktree, --nvidia, --no-config,
 # and --install-config flags
 PODMAN_ARGS=()
-CLAUDE_ARGS=()
+AGENT_ARGS=()
 found_separator=0
 USE_ANONYMIZED_PATHS=0
-ENTRYPOINT="claude"
+ENTRYPOINT=""
+CLI_AGENT=""
 WORKTREE_MODE="ask"
 USE_NVIDIA=0
 USE_CONFIG=1
@@ -211,9 +225,12 @@ YOLO_IMAGE_TAG="${YOLO_IMAGE_TAG:-latest}"
 IMAGE_TAG_CLI=""
 
 # Initialize config arrays
+# Initialize config arrays and scalars
 YOLO_PODMAN_VOLUMES=()
 YOLO_PODMAN_OPTIONS=()
 YOLO_CLAUDE_ARGS=()
+YOLO_OPENCODE_ARGS=()
+YOLO_AGENT=""
 
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -222,6 +239,14 @@ while [ $# -gt 0 ]; do
             ;;
         --install-config)
             install_config
+            ;;
+        --agent)
+            CLI_AGENT="$2"
+            shift 2
+            ;;
+        --agent=*)
+            CLI_AGENT="${1#--agent=}"
+            shift
             ;;
         --entrypoint)
             ENTRYPOINT="$2"
@@ -266,12 +291,12 @@ while [ $# -gt 0 ]; do
         --)
             shift
             found_separator=1
-            CLAUDE_ARGS=("$@")
+            AGENT_ARGS=("$@")
             break
             ;;
         *)
             if [ "$found_separator" -eq 1 ]; then
-                CLAUDE_ARGS+=("$1")
+                AGENT_ARGS+=("$1")
             else
                 PODMAN_ARGS+=("$1")
             fi
@@ -281,9 +306,16 @@ while [ $# -gt 0 ]; do
 done
 
 if [ "$found_separator" = 0 ]; then
-    # so we did not find any -- everything is actually CLAUDE_ARGS
-    CLAUDE_ARGS=("${PODMAN_ARGS[@]}")
+    # so we did not find any -- everything is actually AGENT_ARGS
+    AGENT_ARGS=("${PODMAN_ARGS[@]}")
     PODMAN_ARGS=()
+fi
+
+# Validate --agent value from the command line
+if [ -n "$CLI_AGENT" ] && [[ ! "$CLI_AGENT" =~ ^(claude|opencode)$ ]]; then
+    echo "Error: Invalid --agent value: $CLI_AGENT" >&2
+    echo "Valid values are: claude, opencode" >&2
+    exit 1
 fi
 
 # Load configuration if requested (after separator logic)
@@ -293,6 +325,7 @@ if [ "$USE_CONFIG" -eq 1 ]; then
     _USER_VOLUMES=()
     _USER_OPTIONS=()
     _USER_CLAUDE_ARGS=()
+    _USER_OPENCODE_ARGS=()
     if [ -f "$_USER_CONFIG" ]; then
         # shellcheck source=/dev/null
         source "$_USER_CONFIG"
@@ -300,10 +333,12 @@ if [ "$USE_CONFIG" -eq 1 ]; then
         _USER_VOLUMES=("${YOLO_PODMAN_VOLUMES[@]}")
         _USER_OPTIONS=("${YOLO_PODMAN_OPTIONS[@]}")
         _USER_CLAUDE_ARGS=("${YOLO_CLAUDE_ARGS[@]}")
+        _USER_OPENCODE_ARGS=("${YOLO_OPENCODE_ARGS[@]}")
         # Reset for project config
         YOLO_PODMAN_VOLUMES=()
         YOLO_PODMAN_OPTIONS=()
         YOLO_CLAUDE_ARGS=()
+        YOLO_OPENCODE_ARGS=()
     fi
 
     # Find .git directory
@@ -354,6 +389,7 @@ if [ "$USE_CONFIG" -eq 1 ]; then
     YOLO_PODMAN_VOLUMES=("${_USER_VOLUMES[@]}" "${YOLO_PODMAN_VOLUMES[@]}")
     YOLO_PODMAN_OPTIONS=("${_USER_OPTIONS[@]}" "${YOLO_PODMAN_OPTIONS[@]}")
     YOLO_CLAUDE_ARGS=("${_USER_CLAUDE_ARGS[@]}" "${YOLO_CLAUDE_ARGS[@]}")
+    YOLO_OPENCODE_ARGS=("${_USER_OPENCODE_ARGS[@]}" "${YOLO_OPENCODE_ARGS[@]}")
 
     # Process volumes and expand shorthand syntax
     for vol in "${YOLO_PODMAN_VOLUMES[@]}"; do
@@ -365,11 +401,6 @@ if [ "$USE_CONFIG" -eq 1 ]; then
     for opt in "${YOLO_PODMAN_OPTIONS[@]}"; do
         PODMAN_ARGS=("$opt" "${PODMAN_ARGS[@]}")
     done
-
-    # Add claude args
-    if [ ${#YOLO_CLAUDE_ARGS[@]} -gt 0 ]; then
-        CLAUDE_ARGS=("${YOLO_CLAUDE_ARGS[@]}" "${CLAUDE_ARGS[@]}")
-    fi
 fi
 
 # --tag wins over YOLO_IMAGE_TAG from the environment or config files
@@ -377,9 +408,39 @@ IMAGE_TAG="${IMAGE_TAG_CLI:-${YOLO_IMAGE_TAG:-latest}}"
 validate_image_tag "$IMAGE_TAG" || exit 1
 IMAGE="$IMAGE_NAME:$IMAGE_TAG"
 
+# Resolve the agent: CLI flag > config scalar > default claude.
+# Config files are sourced, so re-validate YOLO_AGENT.
+if [ -n "$YOLO_AGENT" ] && [[ ! "$YOLO_AGENT" =~ ^(claude|opencode)$ ]]; then
+    echo "Error: Invalid YOLO_AGENT value in config: $YOLO_AGENT" >&2
+    echo "Valid values are: claude, opencode" >&2
+    exit 1
+fi
+AGENT="${CLI_AGENT:-${YOLO_AGENT:-claude}}"
+[ -z "$ENTRYPOINT" ] && ENTRYPOINT="$AGENT"
+
+# Prepend the selected agent's config args (only known after agent resolution)
+case "$ENTRYPOINT" in
+    claude)
+        if [ ${#YOLO_CLAUDE_ARGS[@]} -gt 0 ]; then
+            AGENT_ARGS=("${YOLO_CLAUDE_ARGS[@]}" "${AGENT_ARGS[@]}")
+        fi
+        ;;
+    opencode)
+        if [ ${#YOLO_OPENCODE_ARGS[@]} -gt 0 ]; then
+            AGENT_ARGS=("${YOLO_OPENCODE_ARGS[@]}" "${AGENT_ARGS[@]}")
+        fi
+        ;;
+esac
+
+# Agent state directories - must exist but might not if first start on that box
 CLAUDE_HOME_DIR="$HOME/.claude"
-# must exist but might not if first start on that box
-mkdir -p "$CLAUDE_HOME_DIR"
+OPENCODE_CONFIG_HOST="${XDG_CONFIG_HOME:-$HOME/.config}/opencode"
+OPENCODE_DATA_HOST="${XDG_DATA_HOME:-$HOME/.local/share}/opencode"
+if [ "$ENTRYPOINT" = "opencode" ]; then
+    mkdir -p "$OPENCODE_CONFIG_HOST" "$OPENCODE_DATA_HOST"
+else
+    mkdir -p "$CLAUDE_HOME_DIR"
+fi
 
 # Detect if we're in a git worktree and find the original repo
 WORKTREE_MOUNTS=()
@@ -446,35 +507,72 @@ fi
 # Determine paths based on --anonymized-paths flag
 if [ "$USE_ANONYMIZED_PATHS" -eq 1 ]; then
     # Old behavior: use anonymized paths
-    CLAUDE_DIR="/claude"
     WORKSPACE_DIR="/workspace"
-    CLAUDE_MOUNT="$CLAUDE_HOME_DIR:/claude:z"
     WORKSPACE_MOUNT="$(pwd):/workspace:z"
 else
     # New default behavior: preserve original host paths
-    CLAUDE_DIR="$CLAUDE_HOME_DIR"
     WORKSPACE_DIR="$(pwd)"
-    CLAUDE_MOUNT="$CLAUDE_HOME_DIR:$CLAUDE_HOME_DIR:z"
     WORKSPACE_MOUNT="$(pwd):$(pwd):z"
 fi
+
+# Agent-specific mounts and environment. Only the selected agent's state
+# (and credentials) is exposed to the container; custom entrypoints get the
+# claude mounts for backward compatibility.
+AGENT_MOUNTS=()
+AGENT_ENV=()
+case "$ENTRYPOINT" in
+    opencode)
+        # opencode is XDG-driven: config in $XDG_CONFIG_HOME/opencode,
+        # auth.json and per-project sessions in $XDG_DATA_HOME/opencode
+        if [ "$USE_ANONYMIZED_PATHS" -eq 1 ]; then
+            AGENT_MOUNTS=(-v "$OPENCODE_CONFIG_HOST:/opencode/config/opencode:z"
+                          -v "$OPENCODE_DATA_HOST:/opencode/data/opencode:z")
+            AGENT_ENV=(-e "XDG_CONFIG_HOME=/opencode/config"
+                       -e "XDG_DATA_HOME=/opencode/data")
+        else
+            AGENT_MOUNTS=(-v "$OPENCODE_CONFIG_HOST:$OPENCODE_CONFIG_HOST:z"
+                          -v "$OPENCODE_DATA_HOST:$OPENCODE_DATA_HOST:z")
+            AGENT_ENV=(-e "XDG_CONFIG_HOME=${XDG_CONFIG_HOME:-$HOME/.config}"
+                       -e "XDG_DATA_HOME=${XDG_DATA_HOME:-$HOME/.local/share}")
+        fi
+        ;;
+    *)
+        if [ "$USE_ANONYMIZED_PATHS" -eq 1 ]; then
+            AGENT_MOUNTS=(-v "$CLAUDE_HOME_DIR:/claude:z")
+            AGENT_ENV=(-e "CLAUDE_CONFIG_DIR=/claude")
+        else
+            AGENT_MOUNTS=(-v "$CLAUDE_HOME_DIR:$CLAUDE_HOME_DIR:z")
+            AGENT_ENV=(-e "CLAUDE_CONFIG_DIR=$CLAUDE_HOME_DIR")
+        fi
+        AGENT_ENV+=(-e CLAUDE_CODE_OAUTH_TOKEN
+                    -e CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS)
+        ;;
+esac
 
 # Give a meaningful name based on PWD and the PID to help identifying
 # all those podman containers
 # Note: leading periods and underscores are stripped as they're not allowed in container names
 name=$( echo "$PWD-$$" | sed -e "s,^$HOME/,,g" -e "s,[^a-zA-Z0-9_.-],_,g" -e "s,^[._]*,," )
 
-# Reuse the same name for the session (could be potentially overriden with later options
-# as for the container to easier associate the too
-CLAUDE_ARGS=("--name=$name" "${CLAUDE_ARGS[@]}")
-
 # Build the command to run inside the container
-if [ "$ENTRYPOINT" = "claude" ]; then
-    # Default: run claude with --dangerously-skip-permissions
-    CONTAINER_CMD=("claude" "--dangerously-skip-permissions" "${CLAUDE_ARGS[@]}")
-else
-    # Custom entrypoint: run as-is with any additional args
-    CONTAINER_CMD=("$ENTRYPOINT" "${CLAUDE_ARGS[@]}")
-fi
+case "$ENTRYPOINT" in
+    claude)
+        # Run claude with --dangerously-skip-permissions.
+        # Reuse the container name for the claude session (could be potentially
+        # overridden with later options) to easier associate the two.
+        CONTAINER_CMD=("claude" "--dangerously-skip-permissions" "--name=$name" "${AGENT_ARGS[@]}")
+        ;;
+    opencode)
+        # Run opencode with --auto (auto-approve permissions not explicitly
+        # denied, https://opencode.ai/docs/permissions/); the opencode TUI has
+        # no session --name equivalent.
+        CONTAINER_CMD=("opencode" "--auto" "${AGENT_ARGS[@]}")
+        ;;
+    *)
+        # Custom entrypoint: run as-is with any additional args
+        CONTAINER_CMD=("$ENTRYPOINT" "${AGENT_ARGS[@]}")
+        ;;
+esac
 
 # NVIDIA GPU support via CDI (Container Device Interface)
 # Requires nvidia-container-toolkit on host with CDI spec generated
@@ -494,15 +592,13 @@ fi
 podman run --log-driver=none -it --rm \
     --userns=keep-id:uid=1000,gid=1000 \
     --name="$name" \
-    -v "$CLAUDE_MOUNT" \
+    "${AGENT_MOUNTS[@]}" \
     -v "$HOME/.gitconfig:/tmp/.gitconfig:ro,z" \
     -v "$WORKSPACE_MOUNT" \
     "${WORKTREE_MOUNTS[@]}" \
     -w "$WORKSPACE_DIR" \
-    -e CLAUDE_CONFIG_DIR="$CLAUDE_DIR" \
+    "${AGENT_ENV[@]}" \
     -e GIT_CONFIG_GLOBAL=/tmp/.gitconfig \
-    -e CLAUDE_CODE_OAUTH_TOKEN \
-    -e CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS \
     "${NVIDIA_ARGS[@]}" \
     "${PODMAN_ARGS[@]}" \
     "$IMAGE" \

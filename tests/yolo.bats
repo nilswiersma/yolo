@@ -288,6 +288,135 @@ EOF
     assert_success
 }
 
+# ── Agent selection (--agent / YOLO_AGENT) ────────────────────────
+
+@test "--agent=opencode: container command is opencode --auto" {
+    run_yolo --agent=opencode
+    assert_success
+    podman_args_contain "opencode"
+    podman_args_contain "--auto"
+    refute_podman_arg "--dangerously-skip-permissions"
+}
+
+@test "--agent=opencode: no claude session --name in container command" {
+    run_yolo --agent=opencode
+    assert_success
+    # Only podman's own --name= should be present, not a second one for the agent
+    local count
+    count=$(get_podman_args | grep -c "^--name=")
+    [ "$count" -eq 1 ]
+}
+
+@test "--agent=opencode: mounts opencode config and data dirs" {
+    run_yolo --agent=opencode
+    assert_success
+    podman_args_contain "$TEST_HOME/.config/opencode:$TEST_HOME/.config/opencode:z"
+    podman_args_contain "$TEST_HOME/.local/share/opencode:$TEST_HOME/.local/share/opencode:z"
+}
+
+@test "--agent=opencode: sets XDG_CONFIG_HOME and XDG_DATA_HOME in container" {
+    run_yolo --agent=opencode
+    assert_success
+    podman_args_contain "XDG_CONFIG_HOME=$TEST_HOME/.config"
+    podman_args_contain "XDG_DATA_HOME=$TEST_HOME/.local/share"
+}
+
+@test "--agent=opencode: does not mount ~/.claude or set CLAUDE_CONFIG_DIR" {
+    run_yolo --agent=opencode
+    assert_success
+    refute_podman_arg "$TEST_HOME/.claude"
+    refute_podman_arg "CLAUDE_CONFIG_DIR"
+    refute_podman_arg "CLAUDE_CODE_OAUTH_TOKEN"
+}
+
+@test "default agent: does not mount opencode dirs" {
+    run_yolo
+    assert_success
+    refute_podman_arg ".config/opencode"
+    refute_podman_arg ".local/share/opencode"
+}
+
+@test "--agent=opencode --anonymized-paths: anonymized XDG dirs and /workspace" {
+    run_yolo --agent=opencode --anonymized-paths
+    assert_success
+    podman_args_contain "/workspace:z"
+    podman_args_contain "XDG_CONFIG_HOME=/opencode/config"
+    podman_args_contain "XDG_DATA_HOME=/opencode/data"
+    podman_args_contain "$TEST_HOME/.config/opencode:/opencode/config/opencode:z"
+    podman_args_contain "$TEST_HOME/.local/share/opencode:/opencode/data/opencode:z"
+}
+
+@test "--agent=bogus: exits with error" {
+    run_yolo --agent=bogus
+    assert_failure
+    assert_output --partial "Invalid --agent value"
+}
+
+@test "config: YOLO_AGENT=opencode selects opencode" {
+    write_user_config << 'EOF'
+YOLO_AGENT="opencode"
+EOF
+    run_yolo
+    assert_success
+    podman_args_contain "--auto"
+    refute_podman_arg "--dangerously-skip-permissions"
+}
+
+@test "config: CLI --agent=claude overrides config YOLO_AGENT=opencode" {
+    write_user_config << 'EOF'
+YOLO_AGENT="opencode"
+EOF
+    run_yolo --agent=claude
+    assert_success
+    podman_args_contain "--dangerously-skip-permissions"
+    refute_podman_arg "--auto"
+}
+
+@test "config: invalid YOLO_AGENT exits with error" {
+    write_user_config << 'EOF'
+YOLO_AGENT="bogus"
+EOF
+    run_yolo
+    assert_failure
+    assert_output --partial "Invalid YOLO_AGENT value"
+}
+
+@test "config: YOLO_OPENCODE_ARGS applied with --agent=opencode" {
+    write_user_config << 'EOF'
+YOLO_OPENCODE_ARGS=("--print-logs")
+EOF
+    run_yolo --agent=opencode
+    assert_success
+    podman_args_contain "--print-logs"
+}
+
+@test "config: YOLO_CLAUDE_ARGS not applied with --agent=opencode" {
+    write_user_config << 'EOF'
+YOLO_CLAUDE_ARGS=("--claude-only-flag")
+EOF
+    run_yolo --agent=opencode
+    assert_success
+    refute_podman_arg "--claude-only-flag"
+}
+
+@test "config: YOLO_OPENCODE_ARGS not applied with default agent" {
+    write_user_config << 'EOF'
+YOLO_OPENCODE_ARGS=("--opencode-only-flag")
+EOF
+    run_yolo
+    assert_success
+    refute_podman_arg "--opencode-only-flag"
+}
+
+@test "--entrypoint=bash: no stray --name argument in container command" {
+    run_yolo --entrypoint=bash
+    assert_success
+    # Only podman's own --name= should be present
+    local count
+    count=$(get_podman_args | grep -c "^--name=")
+    [ "$count" -eq 1 ]
+}
+
 # ── Config template ───────────────────────────────────────────────
 
 @test "--install-config: output contains user-wide config path reference" {

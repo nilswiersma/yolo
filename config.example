@@ -48,11 +48,25 @@ YOLO_PODMAN_OPTIONS=(
 # ============================================================================
 # Array of arguments passed to the claude command inside the container
 # These are passed after --dangerously-skip-permissions
+# Only used when the selected agent is claude.
 #
 # Examples:
 YOLO_CLAUDE_ARGS=(
     # "--model=claude-3-opus-20240229"
     # "--verbose"
+)
+
+# ============================================================================
+# OPENCODE ARGUMENTS
+# ============================================================================
+# Array of arguments passed to the opencode command inside the container
+# These are passed after --auto
+# Only used when the selected agent is opencode.
+#
+# Examples:
+YOLO_OPENCODE_ARGS=(
+    # "--model=anthropic/claude-sonnet-5"
+    # "--print-logs"
 )
 
 # ============================================================================
@@ -62,6 +76,9 @@ YOLO_CLAUDE_ARGS=(
 # Note: this file is sourced after the command line is parsed, so the flags
 # below override the matching command line options (YOLO_IMAGE_TAG excepted --
 # see below)
+
+# Coding agent to run: claude (default) or opencode
+# YOLO_AGENT="claude"
 
 # Use anonymized container paths (/claude, /workspace) instead of host paths
 # USE_ANONYMIZED_PATHS=0

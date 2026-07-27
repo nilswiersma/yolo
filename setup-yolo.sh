@@ -18,7 +18,9 @@ show_help() {
     cat << EOF
 Usage: setup-yolo.sh [OPTIONS]
 
-Setup script for Claude Code YOLO Mode containerized environment.
+Setup script for the YOLO Mode containerized environment.
+The image includes both Claude Code and opencode; select the agent at
+runtime with 'yolo --agent=claude' (default) or 'yolo --agent=opencode'.
 
 OPTIONS:
     -h, --help              Show this help message
@@ -318,6 +320,19 @@ if [ "$SHOULD_INSTALL" = false ]; then
     echo "    $IMAGE \\"
     echo "    claude --dangerously-skip-permissions"
     echo
+    echo "Or run opencode instead of claude:"
+    echo "  podman run -it --rm --userns=keep-id \\"
+    echo "    -v ~/.config/opencode:~/.config/opencode:Z \\"
+    echo "    -v ~/.local/share/opencode:~/.local/share/opencode:Z \\"
+    echo "    -v ~/.gitconfig:/tmp/.gitconfig:ro,Z \\"
+    echo "    -v \"\$(pwd):\$(pwd):Z\" \\"
+    echo "    -w \"\$(pwd)\" \\"
+    echo "    -e XDG_CONFIG_HOME=~/.config \\"
+    echo "    -e XDG_DATA_HOME=~/.local/share \\"
+    echo "    -e GIT_CONFIG_GLOBAL=/tmp/.gitconfig \\"
+    echo "    $IMAGE_NAME \\"
+    echo "    opencode --auto"
+    echo
     echo "Pass extra podman options and claude arguments like:"
     echo "  podman run ... [podman-options] $IMAGE claude [claude-args]"
     exit 0
@@ -359,6 +374,9 @@ if [ "$SHOULD_INSTALL" = true ]; then
         echo "  3. Run: yolo --tag=$IMAGE_TAG  (image was built as '$IMAGE')"
     fi
     echo
+    echo "By default, yolo runs Claude Code. To run opencode instead:"
+    echo "  yolo --agent=opencode"
+    echo
     echo "By default, yolo preserves original host paths for session compatibility."
     echo "Use --anonymized-paths flag for anonymized paths (/claude, /workspace):"
     echo "  yolo --anonymized-paths"
@@ -380,7 +398,7 @@ if [ "$SHOULD_INSTALL" = true ]; then
     echo "    vi .git/yolo/config"
     echo "  See config.example for all options including volume shorthand syntax."
     echo
-    echo "The containerized Claude Code will start with full permissions"
+    echo "The containerized agent will start with full permissions"
     echo "in the current directory, with credentials and git access configured."
     echo
 fi

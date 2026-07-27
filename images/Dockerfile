@@ -14,6 +14,7 @@ ARG TZ
 ENV TZ="$TZ"
 
 ARG CLAUDE_CODE_VERSION=latest
+ARG OPENCODE_VERSION=latest
 
 # Extra packages to install (space-separated list)
 ARG EXTRA_PACKAGES=""
@@ -228,10 +229,13 @@ RUN if [ "$EXTRA_ENTIRE" = "1" ]; then \
       rm -rf /tmp/go.tar.gz /tmp/goroot /tmp/gopath; \
     fi
 
-# Install Claude
+# Containers are ephemeral (--rm); the agents' self-update is wasted work
+ENV OPENCODE_DISABLE_AUTOUPDATE=true
+
+# Install the coding agents (Claude Code and opencode)
 # Cache-bust: pass --build-arg CLAUDE_CACHEBUST=$(date +%s) to force a fresh install
 ARG CLAUDE_CACHEBUST=
-RUN npm install -g @anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}
+RUN npm install -g @anthropic-ai/claude-code@${CLAUDE_CODE_VERSION} opencode-ai@${OPENCODE_VERSION}
 
 # Use tini as init process to properly reap zombie processes
 ENTRYPOINT ["/usr/bin/tini", "--"]

@@ -1,6 +1,8 @@
-# Running Claude Code in a Container
+> **Note**: This is a fork of [con/yolo](https://github.com/con/yolo) that adds support for running [opencode](https://opencode.ai) as an alternative to Claude Code. Select the agent with `yolo --agent=opencode` or `YOLO_AGENT="opencode"` in the config; everything else works as in the original. See the [Agent Selection](#agent-selection) section for details.
 
-This guide shows how to run claude-code in a Podman container while preserving your configuration and working directory access.
+# Running Claude Code (or opencode) in a Container
+
+This guide shows how to run a coding agent — Claude Code (default) or [opencode](https://opencode.ai) — in a Podman container while preserving your configuration and working directory access.
 
 ## Easy Setup (Recommended)
 
@@ -50,6 +52,21 @@ yolo
 
 The tag can also be set per project or user-wide via `YOLO_IMAGE_TAG` in the
 config file (or in the environment); `--tag` overrides both.
+### Agent Selection
+
+By default `yolo` runs Claude Code. To run [opencode](https://opencode.ai) instead:
+
+```bash
+yolo --agent=opencode
+```
+
+Or set it as the default in a config file (`.git/yolo/config` per project, or `~/.config/yolo/config` user-wide):
+
+```bash
+YOLO_AGENT="opencode"
+```
+
+The two agents are isolated from each other: only the selected agent's state and credentials are mounted into the container (claude: `~/.claude`; opencode: `~/.config/opencode` and `~/.local/share/opencode`). opencode runs with `--auto` (its analog of `--dangerously-skip-permissions`, auto-approving anything its permission config doesn't explicitly deny). Since opencode keys its sessions by project path and yolo preserves host paths by default, sessions are interchangeable between containerized and native opencode, just like for Claude Code.
 
 ### Git Worktree Support
 
@@ -109,12 +126,18 @@ YOLO_PODMAN_OPTIONS=(
     "--env=DEBUG=1"
 )
 
-# Arguments for claude
+# Arguments for claude (used only when the claude agent is selected)
 YOLO_CLAUDE_ARGS=(
     "--model=claude-3-opus-20240229"
 )
 
+# Arguments for opencode (used only when the opencode agent is selected)
+YOLO_OPENCODE_ARGS=(
+    "--model=anthropic/claude-sonnet-5"
+)
+
 # Default flags
+YOLO_AGENT="claude"   # or "opencode"
 USE_NVIDIA=1
 
 # Image tag to run (default: latest)
@@ -147,6 +170,19 @@ On your first run, you'll need to authenticate:
 4. Copy the code from the browser and paste it back into the container terminal
 
 Your credentials are stored in `~/.claude` on your host, so you only need to login once. Subsequent runs will use the stored credentials automatically.
+
+### First-Time Login (opencode)
+
+opencode authenticates via `opencode auth login`, which is a subcommand rather than part of the normal TUI startup, so run it once through a shell entrypoint:
+
+```bash
+yolo --agent=opencode --entrypoint=bash
+# inside the container:
+opencode auth login   # pick a provider, paste an API key or complete OAuth
+exit
+```
+
+Credentials are written to `~/.local/share/opencode/auth.json` on your host (the directory is bind-mounted), so subsequent `yolo --agent=opencode` runs use them automatically.
 
 ## Manual Setup
 
@@ -189,11 +225,28 @@ podman run -it --rm \
   claude --dangerously-skip-permissions
 ```
 
-⚠️ **Note**: This uses `--dangerously-skip-permissions` to bypass all permission prompts. This is safe in containerized environments where the container provides isolation from your host system.
+Or run opencode instead of claude:
+
+```bash
+podman run -it --rm \
+  --userns=keep-id \
+  -v "$HOME/.config/opencode:$HOME/.config/opencode:Z" \
+  -v "$HOME/.local/share/opencode:$HOME/.local/share/opencode:Z" \
+  -v ~/.gitconfig:/tmp/.gitconfig:ro,Z \
+  -v "$(pwd):$(pwd):Z" \
+  -w "$(pwd)" \
+  -e XDG_CONFIG_HOME="$HOME/.config" \
+  -e XDG_DATA_HOME="$HOME/.local/share" \
+  -e GIT_CONFIG_GLOBAL=/tmp/.gitconfig \
+  con-bomination-claude-code \
+  opencode --auto
+```
+
+⚠️ **Note**: This uses `--dangerously-skip-permissions` (claude) / `--auto` (opencode) to bypass permission prompts. This is safe in containerized environments where the container provides isolation from your host system.
 
 ## What's Included
 
-The Dockerfile is based on [Anthropic's official setup](https://github.com/anthropics/claude-code/blob/07e13937b2d6e798ce1880b22ad6bd22115478e4/.devcontainer/Dockerfile) and includes Claude Code CLI plus common development tools. See the Dockerfile for the complete list.
+The Dockerfile is based on [Anthropic's official setup](https://github.com/anthropics/claude-code/blob/07e13937b2d6e798ce1880b22ad6bd22115478e4/.devcontainer/Dockerfile) and includes the Claude Code and opencode CLIs plus common development tools. See the Dockerfile for the complete list.
 
 The base image is `node:24-trixie` — Node 24 (current LTS) on Debian 13
 "trixie", which provides git 2.47 (Debian 12 "bookworm" shipped 2.39, too old
@@ -311,9 +364,9 @@ When using `--anonymized-paths`, paths are mapped to generic container locations
 
 ## Security Considerations
 
-YOLO mode runs Claude Code with `--dangerously-skip-permissions`, providing unrestricted command execution within the container. The container provides isolation through:
+YOLO mode runs the agent with its permission prompts bypassed (`--dangerously-skip-permissions` for Claude Code, `--auto` for opencode), providing unrestricted command execution within the container. The container provides isolation through:
 
-- **Filesystem boundaries**: Only `~/.claude`, `~/.gitconfig`, and your current working directory are accessible to Claude
+- **Filesystem boundaries**: Only the selected agent's state directory (`~/.claude` for claude; `~/.config/opencode` and `~/.local/share/opencode` for opencode), `~/.gitconfig`, and your current working directory are accessible to the agent. The non-selected agent's credentials are not mounted.
 - **Process isolation**: Rootless podman user namespace isolation (`--userns=keep-id`)
 - **Limited host access**: SSH keys and other sensitive files are not mounted
 

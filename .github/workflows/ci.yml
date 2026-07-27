@@ -118,6 +118,8 @@ jobs:
           echo "Testing: yolo --tag=citest"
           ./bin/yolo --tag=citest | grep -q "con-bomination-claude-code:citest"
           echo "✓ --tag is passed through to podman run"
+          echo "Testing: yolo --agent=opencode"
+          ./bin/yolo --agent=opencode || true
 
   integration-test:
     name: Integration Test
@@ -146,6 +148,7 @@ jobs:
       - name: Test container can start
         run: |
           # Test that the container starts and can run a basic command
-          # We'll use --help which doesn't require authentication
+          # We'll use --help / --version which don't require authentication
           podman run --rm con-bomination-claude-code claude --help
+          podman run --rm con-bomination-claude-code opencode --version
           echo "✓ Container runs successfully"
