@@ -408,6 +408,37 @@ EOF
     refute_podman_arg "--opencode-only-flag"
 }
 
+# ── --no-auto (suppress --auto for opencode subcommands) ──────────
+
+@test "--no-auto: suppresses --auto for opencode" {
+    run_yolo --agent=opencode --no-auto
+    assert_success
+    podman_args_contain "opencode"
+    refute_podman_arg "--auto"
+}
+
+@test "--no-auto: agent args still passed to opencode" {
+    run_yolo --agent=opencode --no-auto -- serve
+    assert_success
+    podman_args_contain "opencode"
+    podman_args_contain "serve"
+    refute_podman_arg "--auto"
+}
+
+@test "--no-auto: no effect on claude (still uses --dangerously-skip-permissions)" {
+    run_yolo --no-auto
+    assert_success
+    podman_args_contain "claude"
+    podman_args_contain "--dangerously-skip-permissions"
+    refute_podman_arg "--auto"
+}
+
+@test "--no-auto: opencode mounts still present" {
+    run_yolo --agent=opencode --no-auto
+    assert_success
+    podman_args_contain "$TEST_HOME/.config/opencode:$TEST_HOME/.config/opencode:z"
+}
+
 @test "--entrypoint=bash: no stray --name argument in container command" {
     run_yolo --entrypoint=bash
     assert_success

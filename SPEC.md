@@ -54,6 +54,7 @@ the agent. If no `--` is present, all positional arguments go to the agent.
 | `--worktree=MODE`    | `ask`    | Git worktree handling: `ask`, `bind`, `skip`, `error`        |
 | `--nvidia`           | off      | Enable NVIDIA GPU passthrough via CDI                        |
 | `--no-config`        | off      | Ignore all configuration files                               |
+| `--no-auto`          | off      | Suppress `--auto` for opencode (for subcommands like `serve`)|
 | `--install-config`   | —        | Create or display `.git/yolo/config` template, then exit     |
 
 `--agent` is validated against `claude|opencode` (invalid values exit with an
@@ -367,7 +368,14 @@ Flags: `--json` (full report), `--quiet` (exit code only), `--alloc-mib N`.
 |--------------------------|------------------------------------------------------------|
 | `claude` (default)       | `claude --dangerously-skip-permissions --name=<name> [AGENT_ARGS]` |
 | `opencode`               | `opencode --auto [AGENT_ARGS]`                             |
+| `opencode` (`--no-auto`) | `opencode [AGENT_ARGS]`                                    |
 | Custom (`--entrypoint=X`) | `X [AGENT_ARGS]` (no permission-bypass flag, no `--name`)  |
+
+`--no-auto` is needed because opencode uses yargs, where a global option
+before a subcommand positional (e.g. `opencode --auto serve`) binds `serve`
+to the default command's `project` positional rather than the `serve`
+subcommand. Some subcommands (e.g. `serve`) also reject `--auto` entirely.
+Use `yolo --agent=opencode --no-auto -- serve` to run `opencode serve`.
 
 ### Image
 
@@ -637,6 +645,7 @@ BATS (Bash Automated Testing System) with `bats-assert` and `bats-support`.
 - All CLI flags (`--help`, `--no-config`, `--anonymized-paths`, `--nvidia`, `--entrypoint`, `--worktree`, `--tag`)
 - Image tag resolution (default, `--tag`, `YOLO_IMAGE_TAG`, precedence, invalid tags)
 - All CLI flags (`--help`, `--no-config`, `--anonymized-paths`, `--nvidia`, `--entrypoint`, `--worktree`, `--agent`)
+- All CLI flags (`--help`, `--no-config`, `--anonymized-paths`, `--nvidia`, `--entrypoint`, `--worktree`, `--agent`, `--no-auto`)
 - Argument routing (with and without `--` separator)
 - Configuration loading and merging (user + project arrays, scalar overrides)
 - Agent selection (`--agent`, `YOLO_AGENT`, CLI-over-config precedence, validation)

@@ -22,6 +22,9 @@ OPTIONS:
     --nvidia             Enable NVIDIA GPU passthrough via CDI
                          Requires nvidia-container-toolkit on host
     --no-config          Ignore project configuration file
+    --no-auto            Suppress --auto for opencode (needed for subcommands
+                         like 'serve' that reject --auto or misroute it to the
+                         default command's project positional)
     --install-config     Create/display .git/yolo/config template
 
     Additional podman options can be passed before --
@@ -208,6 +211,8 @@ set -e
 # Parse arguments: everything before -- goes to podman, everything after goes to the agent
 # Also check for --agent, --anonymized-paths, --tag, --entrypoint, --worktree, --nvidia, --no-config,
 # and --install-config flags
+# Also check for --agent, --anonymized-paths, --entrypoint, --worktree, --nvidia, --no-config,
+# --no-auto, and --install-config flags
 PODMAN_ARGS=()
 AGENT_ARGS=()
 found_separator=0
@@ -217,6 +222,7 @@ CLI_AGENT=""
 WORKTREE_MODE="ask"
 USE_NVIDIA=0
 USE_CONFIG=1
+SKIP_AUTO=0
 
 # Image to run. The tag may come from the environment, config files, or --tag
 # (in increasing order of precedence).
@@ -286,6 +292,10 @@ while [ $# -gt 0 ]; do
             ;;
         --no-config)
             USE_CONFIG=0
+            shift
+            ;;
+        --no-auto)
+            SKIP_AUTO=1
             shift
             ;;
         --)
@@ -565,8 +575,14 @@ case "$ENTRYPOINT" in
     opencode)
         # Run opencode with --auto (auto-approve permissions not explicitly
         # denied, https://opencode.ai/docs/permissions/); the opencode TUI has
-        # no session --name equivalent.
-        CONTAINER_CMD=("opencode" "--auto" "${AGENT_ARGS[@]}")
+        # no session --name equivalent. --no-auto suppresses --auto for
+        # subcommands like `serve` that reject --auto or where a leading
+        # positional would be misrouted to the default command's project arg.
+        if [ "$SKIP_AUTO" -eq 1 ]; then
+            CONTAINER_CMD=("opencode" "${AGENT_ARGS[@]}")
+        else
+            CONTAINER_CMD=("opencode" "--auto" "${AGENT_ARGS[@]}")
+        fi
         ;;
     *)
         # Custom entrypoint: run as-is with any additional args

@@ -68,6 +68,13 @@ YOLO_AGENT="opencode"
 
 The two agents are isolated from each other: only the selected agent's state and credentials are mounted into the container (claude: `~/.claude`; opencode: `~/.config/opencode` and `~/.local/share/opencode`). opencode runs with `--auto` (its analog of `--dangerously-skip-permissions`, auto-approving anything its permission config doesn't explicitly deny). Since opencode keys its sessions by project path and yolo preserves host paths by default, sessions are interchangeable between containerized and native opencode, just like for Claude Code.
 
+To run an opencode subcommand like `serve` (which rejects `--auto`), pass `--no-auto` to suppress the flag:
+
+```bash
+yolo --agent=opencode --no-auto -- serve
+# runs: opencode serve
+```
+
 ### Git Worktree Support
 
 When running in a git worktree, `yolo` can detect and optionally bind mount the original repository. This allows Claude to access git objects and perform operations like commit and fetch. Control this behavior with the `--worktree` option:
