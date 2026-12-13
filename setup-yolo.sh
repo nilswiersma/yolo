@@ -47,6 +47,11 @@ OPTIONS:
                             deno       - Deno JS/TS runtime and formatter
                             entire     - Entire CLI (entireio/cli)
                             apptainer  - Apptainer container runtime (rootless)
+                            reverse    - Reverse-engineering toolkit: gdb, strace,
+                                         binwalk, qemu-user, tshark, mitmproxy,
+                                         pwntools/capstone/lief, webcrack, ...
+                            reverse-heavy - Ghidra (headless), radare2, jadx,
+                                         apktool and JDK 25 (well over 1 GB)
                             all        - Enable every extra that installs something
     --cuda-version=VER      Accepted for backward compatibility; installs
                             nothing. The image ships no CUDA userspace on
@@ -79,6 +84,9 @@ EXAMPLES:
 
     # Build with Playwright browser automation
     ./setup-yolo.sh --build=yes --extras=playwright
+
+    # Build with the reverse-engineering toolkit (add reverse-heavy for Ghidra)
+    ./setup-yolo.sh --build=yes --extras=reverse,reverse-heavy
 
     # Build with all extras
     ./setup-yolo.sh --build=yes --extras=all
@@ -133,12 +141,12 @@ while [[ $# -gt 0 ]]; do
             EXTRAS="${1#*=}"
             # Expand "all" to all available extras
             if [[ "$EXTRAS" == "all" ]]; then
-                EXTRAS="playwright,datalad,jj,deno,entire,apptainer"
+                EXTRAS="playwright,datalad,jj,deno,entire,apptainer,reverse,reverse-heavy"
             fi
             # Validate extras
             for extra in ${EXTRAS//,/ }; do
-                if [[ ! "$extra" =~ ^(cuda|playwright|datalad|jj|deno|entire|apptainer)$ ]]; then
-                    echo "Error: Unknown extra '$extra'. Valid extras: cuda, playwright, datalad, jj, deno, entire, apptainer, all"
+                if [[ ! "$extra" =~ ^(cuda|playwright|datalad|jj|deno|entire|apptainer|reverse|reverse-heavy)$ ]]; then
+                    echo "Error: Unknown extra '$extra'. Valid extras: cuda, playwright, datalad, jj, deno, entire, apptainer, reverse, reverse-heavy, all"
                     exit 1
                 fi
             done
@@ -211,12 +219,12 @@ elif [ "$BUILD_MODE" = "yes" ] || [ "$IMAGE_EXISTS" = false ]; then
     if [ -n "$BASE_IMAGE" ]; then
         BUILD_ARGS+=(--build-arg "BASE_IMAGE=$BASE_IMAGE")
     fi
-    # Pass individual extras as build args.
+    # Pass individual extras as build args (reverse-heavy -> EXTRA_REVERSE_HEAVY).
     # 'cuda' is accepted but installs nothing, and the Dockerfile declares no
     # EXTRA_CUDA, so passing it would only produce an unused-build-arg warning.
     for extra in ${EXTRAS//,/ }; do
         [ "$extra" = "cuda" ] && continue
-        BUILD_ARGS+=(--build-arg "EXTRA_$(echo "$extra" | tr '[:lower:]' '[:upper:]')=1")
+        BUILD_ARGS+=(--build-arg "EXTRA_$(echo "$extra" | tr '[:lower:]-' '[:upper:]_')=1")
     done
     podman build "${BUILD_ARGS[@]}" -t "$IMAGE" "$DOCKERFILE_DIR"
 

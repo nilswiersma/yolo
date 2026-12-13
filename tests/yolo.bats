@@ -492,6 +492,42 @@ EOF
     podman_args_contain "EXTRA_APPTAINER=1"
 }
 
+@test "setup: --extras=reverse passes EXTRA_REVERSE only" {
+    run_setup --build=yes --extras=reverse
+    assert_success
+    podman_args_contain "EXTRA_REVERSE=1"
+    refute_podman_arg "EXTRA_REVERSE_HEAVY=1"
+}
+
+@test "setup: --extras=reverse-heavy becomes EXTRA_REVERSE_HEAVY" {
+    run_setup --build=yes --extras=reverse-heavy
+    assert_success
+    podman_args_contain "EXTRA_REVERSE_HEAVY=1"
+    refute_podman_arg "EXTRA_REVERSE-HEAVY=1"
+    refute_podman_arg "EXTRA_REVERSE=1"
+}
+
+@test "setup: --extras=all includes both reverse extras" {
+    run_setup --build=yes --extras=all
+    assert_success
+    podman_args_contain "EXTRA_REVERSE=1"
+    podman_args_contain "EXTRA_REVERSE_HEAVY=1"
+}
+
+@test "setup: an unknown extra lists the reverse extras as valid" {
+    run_setup --build=yes --extras=reverse-light
+    assert_failure
+    assert_output --partial "reverse, reverse-heavy"
+}
+
+@test "Dockerfile declares the build args for every extra" {
+    local dockerfile="$BATS_TEST_DIRNAME/../images/Dockerfile"
+    for arg in EXTRA_PLAYWRIGHT EXTRA_DATALAD EXTRA_JJ EXTRA_DENO EXTRA_ENTIRE \
+               EXTRA_APPTAINER EXTRA_REVERSE EXTRA_REVERSE_HEAVY; do
+        grep -q "^ARG $arg=" "$dockerfile" || { echo "missing ARG $arg"; return 1; }
+    done
+}
+
 @test "setup: --extras=cuda,jj still passes the real extra" {
     run_setup --build=yes --extras=cuda,jj
     assert_success

@@ -443,9 +443,15 @@ nano, ncdu, parallel, procps, shellcheck, sudo, tini, tree, unzip, vim, zsh
 | `EXTRA_DENO`            | `""`             | Set to `"1"` to enable Deno                                     |
 | `EXTRA_ENTIRE`          | `""`             | Set to `"1"` to enable Entire CLI                               |
 | `EXTRA_APPTAINER`       | `""`             | Set to `"1"` to enable Apptainer                                |
+| `EXTRA_REVERSE`         | `""`             | Set to `"1"` to enable the reverse-engineering toolkit          |
+| `EXTRA_REVERSE_HEAVY`   | `""`             | Set to `"1"` to enable Ghidra, radare2, jadx, apktool           |
 | `JJ_VERSION`            | `0.38.0`         | Jujutsu version                                                 |
 | `DENO_VERSION`          | `""`             | Deno version (empty = latest)                                   |
 | `APPTAINER_VERSION`     | `1.4.5`          | Apptainer version                                               |
+| `GHIDRA_VERSION`, `GHIDRA_DATE` | `12.2`, `20261016` | Ghidra release (the date is part of the zip name)   |
+| `RADARE2_VERSION`       | `6.2.6`          | radare2 version                                                 |
+| `JADX_VERSION`          | `1.5.7`          | jadx version                                                    |
+| `APKTOOL_VERSION`       | `3.0.3`          | apktool version                                                 |
 | `GIT_DELTA_VERSION`     | `0.18.2`         | git-delta version                                               |
 | `ZSH_IN_DOCKER_VERSION` | `1.2.0`          | zsh-in-docker version                                           |
 | Tool                 | Install Method                                                |
@@ -472,9 +478,15 @@ nano, ncdu, parallel, procps, shellcheck, sudo, tini, tree, unzip, vim, zsh
 | `EXTRA_DENO`           | `""`     | Set to `"1"` to enable Deno                |
 | `EXTRA_ENTIRE`         | `""`     | Set to `"1"` to enable Entire CLI          |
 | `EXTRA_APPTAINER`      | `""`     | Set to `"1"` to enable Apptainer           |
+| `EXTRA_REVERSE`        | `""`     | Set to `"1"` to enable the reverse-engineering toolkit |
+| `EXTRA_REVERSE_HEAVY`  | `""`     | Set to `"1"` to enable Ghidra, radare2, jadx, apktool |
 | `JJ_VERSION`           | `0.38.0` | Jujutsu version                            |
 | `DENO_VERSION`         | `""`     | Deno version (empty = latest)              |
 | `APPTAINER_VERSION`    | `1.4.5`  | Apptainer version                          |
+| `GHIDRA_VERSION`, `GHIDRA_DATE` | `12.2`, `20261016` | Ghidra release (the date is part of the zip name) |
+| `RADARE2_VERSION`      | `6.2.6`  | radare2 version                            |
+| `JADX_VERSION`         | `1.5.7`  | jadx version                               |
+| `APKTOOL_VERSION`      | `3.0.3`  | apktool version                            |
 | `GIT_DELTA_VERSION`    | `0.18.2` | git-delta version                          |
 | `ZSH_IN_DOCKER_VERSION` | `1.2.0`  | zsh-in-docker version                      |
 
@@ -488,6 +500,8 @@ nano, ncdu, parallel, procps, shellcheck, sudo, tini, tree, unzip, vim, zsh
 | `deno`       | Deno JS/TS runtime via install script + zsh/bash PATH setup                               |
 | `entire`     | Entire CLI via temporary Go toolchain install (`entireio/cli` v0.6.1)                     |
 | `apptainer`  | Apptainer `.deb` from upstream GitHub release (amd64 only; bookworm/trixie auto-detected) |
+| `reverse`    | Debian: gdb-multiarch, strace, ltrace, xxd, binutils-multiarch, patchelf, upx-ucl, nasm, binwalk, squashfs-tools, mtd-utils, 7zip, cpio, device-tree-compiler, qemu-user, tcpdump, tshark, nmap, socat, netcat-openbsd, sqlite3, exiftool, yq. Python (system interpreter, via a temporary uv): pwntools, capstone, unicorn, lief, pycryptodome, cryptography. uv tools in `/opt/uv-tools` with entry points in `/usr/local/bin`: mitmproxy, frida-tools, ubi_reader, jefferson. npm in `/opt/re-npm`: js-beautify, webcrack (its isolated-vm install script approved explicitly for npm 11) |
+| `reverse-heavy` | openjdk-25-jdk-headless; radare2 `.deb` from upstream (amd64/arm64); Ghidra zip in `/opt/ghidra` with a `ghidra-headless` wrapper for `analyzeHeadless`; jadx in `/opt/jadx` (`jadx` wrapper); apktool jar in `/opt/apktool` (`apktool` wrapper). Independent of `reverse`; combine both for the full toolkit |
 
 No CUDA userspace is installed. GPU access is entirely a runtime concern —
 `yolo --nvidia` injects the host driver via CDI (§7) — and shipping a toolkit
@@ -535,11 +549,14 @@ setup-yolo.sh [OPTIONS]
 | `--extras=EXTRAS`    | `""`     | comma-separated extras         | Predefined extras                        |
 | `--base-image=IMAGE` | `""`     | image reference                | Override the base image                  |
 
-Valid extras: `playwright`, `datalad`, `jj`, `deno`, `entire`, `apptainer`, and
+Valid extras: `playwright`, `datalad`, `jj`, `deno`, `entire`, `apptainer`,
+`reverse`, `reverse-heavy`, and
 `all` (expands to every extra above). `cuda` is also accepted and
 `--cuda-version=VER` is parsed, but both are no-ops kept for backward
 compatibility: they install nothing, are not passed to the build, and print a
 note pointing at `yolo --nvidia`. `cuda` is not part of `all`.
+Extra names are passed as `EXTRA_<NAME>=1` build args, upper-cased with `-`
+turned into `_` (`reverse-heavy` → `EXTRA_REVERSE_HEAVY`).
 Image tags must match `^[A-Za-z0-9_][A-Za-z0-9._-]*$`.
 
 ### Build Behavior

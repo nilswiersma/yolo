@@ -264,6 +264,31 @@ different base:
 ./setup-yolo.sh --build=yes --base-image=node:22-trixie
 ```
 
+### Reverse Engineering
+
+Two extras turn the image into a reverse-engineering workbench:
+
+```bash
+./setup-yolo.sh --build=yes --extras=reverse,reverse-heavy
+```
+
+- **`reverse`** (a few hundred MB):
+  - debugging and tracing: `gdb-multiarch`, `strace`, `ltrace`
+  - bytes and binaries: `xxd`, `binutils-multiarch`, `patchelf`, `upx`, `nasm`
+  - firmware: `binwalk`, `squashfs-tools`, `mtd-utils`, `7zz`, `cpio`, `dtc`, `ubireader_*`, `jefferson`
+  - other CPU architectures: `qemu-user` (e.g. `qemu-aarch64 ./bin`)
+  - network: `tcpdump`, `tshark`, `nmap`, `socat`, `nc`, `mitmproxy`
+  - file formats: `sqlite3`, `exiftool`, `yq`
+  - Python libraries, importable from the system `python3`: `pwntools`, `capstone`, `unicorn`, `lief`, `pycryptodome`, `cryptography`
+  - JavaScript: `js-beautify`, `webcrack` (deobfuscates and unpacks bundles)
+  - apps on a test device: `frida-tools`
+- **`reverse-heavy`** (well over 1 GB): Ghidra 12 with a `ghidra-headless` wrapper
+  around `analyzeHeadless`, `radare2`, `jadx` and `apktool`, plus JDK 25.
+
+The two are independent; use both for the full set. No extra container
+permissions are needed: `gdb` and `strace` work on processes started inside
+the container, and `tcpdump` sees the container's own network traffic.
+
 ### GPU / CUDA
 
 `yolo --nvidia` passes the host GPU through via CDI, which injects the host's

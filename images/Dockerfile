@@ -56,6 +56,72 @@ RUN if [ -n "$EXTRA_PACKAGES" ]; then \
       && apt-get clean && rm -rf /var/lib/apt/lists/*; \
     fi
 
+# Reverse-engineering toolkit (see SPEC.md "Optional Extras").
+# Debian packages: debugging/tracing, binary inspection, firmware unpacking,
+# foreign-architecture emulation, network analysis, file formats.
+# Python libraries go into the system interpreter (so a plain `python3 -c
+# "import capstone"` works); command-line Python tools get isolated uv tool
+# environments with their entry points in /usr/local/bin. uv is fetched to a
+# temporary location because the image's own uv is installed later, per user.
+# npm 11 skips dependency install scripts unless approved, so webcrack's
+# sandbox (isolated-vm, used to evaluate string decoders) is approved and
+# built explicitly; `|| true` keeps older npm versions (which run scripts
+# anyway) working.
+ARG EXTRA_REVERSE=""
+RUN if [ "$EXTRA_REVERSE" = "1" ]; then \
+      apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+        gdb-multiarch strace ltrace \
+        xxd binutils-multiarch patchelf upx-ucl nasm \
+        binwalk squashfs-tools mtd-utils 7zip cpio device-tree-compiler \
+        qemu-user \
+        tcpdump tshark nmap socat netcat-openbsd \
+        sqlite3 libimage-exiftool-perl yq \
+      && apt-get clean && rm -rf /var/lib/apt/lists/* && \
+      curl -LsSf https://astral.sh/uv/install.sh | env UV_INSTALL_DIR=/tmp/uv UV_NO_MODIFY_PATH=1 sh && \
+      export UV_PYTHON_PREFERENCE=only-system UV_NO_CACHE=1 && \
+      /tmp/uv/uv pip install --system --break-system-packages \
+        pwntools capstone unicorn lief pycryptodome cryptography && \
+      for tool in mitmproxy frida-tools ubi_reader jefferson; do \
+        UV_TOOL_DIR=/opt/uv-tools UV_TOOL_BIN_DIR=/usr/local/bin /tmp/uv/uv tool install "$tool" || exit 1; \
+      done && \
+      mkdir -p /opt/re-npm && cd /opt/re-npm && npm init -y >/dev/null && \
+      npm install --no-audit --no-fund js-beautify webcrack && \
+      { npm install-scripts approve isolated-vm || true; } && \
+      npm rebuild isolated-vm && \
+      for bin in webcrack js-beautify; do ln -s "/opt/re-npm/node_modules/.bin/$bin" /usr/local/bin/; done && \
+      rm -rf /tmp/uv /root/.npm /root/.cache; \
+    fi
+
+# Heavyweight reverse-engineering tools (well over 1 GB together): Ghidra
+# (headless analyzer; needs JDK 25 since Ghidra 12), radare2 (no longer in
+# Debian, so the upstream .deb), jadx and apktool for Android apps.
+ARG EXTRA_REVERSE_HEAVY=""
+ARG GHIDRA_VERSION=12.2
+ARG GHIDRA_DATE=20261016
+ARG RADARE2_VERSION=6.2.6
+ARG JADX_VERSION=1.5.7
+ARG APKTOOL_VERSION=3.0.3
+RUN if [ "$EXTRA_REVERSE_HEAVY" = "1" ]; then \
+      ARCH=$(dpkg --print-architecture) && \
+      wget -qO "/tmp/radare2.deb" \
+        "https://github.com/radareorg/radare2/releases/download/${RADARE2_VERSION}/radare2_${RADARE2_VERSION}_${ARCH}.deb" && \
+      apt-get update && apt-get install -y --no-install-recommends openjdk-25-jdk-headless /tmp/radare2.deb && \
+      apt-get clean && rm -rf /var/lib/apt/lists/* /tmp/radare2.deb && \
+      wget -qO /tmp/ghidra.zip \
+        "https://github.com/NationalSecurityAgency/ghidra/releases/download/Ghidra_${GHIDRA_VERSION}_build/ghidra_${GHIDRA_VERSION}_PUBLIC_${GHIDRA_DATE}.zip" && \
+      unzip -q /tmp/ghidra.zip -d /opt && mv "/opt/ghidra_${GHIDRA_VERSION}_PUBLIC" /opt/ghidra && rm /tmp/ghidra.zip && \
+      wget -qO /tmp/jadx.zip \
+        "https://github.com/skylot/jadx/releases/download/v${JADX_VERSION}/jadx-${JADX_VERSION}.zip" && \
+      unzip -q /tmp/jadx.zip -d /opt/jadx && rm /tmp/jadx.zip && \
+      mkdir -p /opt/apktool && \
+      wget -qO /opt/apktool/apktool.jar \
+        "https://github.com/iBotPeaches/Apktool/releases/download/v${APKTOOL_VERSION}/apktool_${APKTOOL_VERSION}.jar" && \
+      printf '#!/bin/sh\nexec /opt/ghidra/support/analyzeHeadless "$@"\n' > /usr/local/bin/ghidra-headless && \
+      printf '#!/bin/sh\nexec /opt/jadx/bin/jadx "$@"\n' > /usr/local/bin/jadx && \
+      printf '#!/bin/sh\nexec java -jar /opt/apktool/apktool.jar "$@"\n' > /usr/local/bin/apktool && \
+      chmod 755 /usr/local/bin/ghidra-headless /usr/local/bin/jadx /usr/local/bin/apktool; \
+    fi
+
 # Install Playwright system dependencies if enabled (must be done as root)
 RUN if [ "$EXTRA_PLAYWRIGHT" = "1" ]; then \
       npx playwright install-deps chromium; \
